@@ -666,29 +666,26 @@ function WorkspacePageContent({ workspaceId }: WorkspacePageContentProps) {
     refetch,
   } = useGetWorkspaceQuery(workspaceId);
 
-  /*
-  조회에 실패하면 헤더 바와 편집기를 그리지 않는다. 4xx는 다시 요청해도 같으므로 다시 시도 대신 대시보드로 안내한다.
-  데이터가 없는 query를 refetch하면 오류가 지워지고 pending으로 돌아가므로, 다시 시도 중에는 아래 로딩 화면이 보인다.
-  */
-  if (isGetWorkspaceError) {
+  // 일시적인 재조회 실패에도 기존 데이터가 있으면 편집기와 메모 초안을 유지한다.
+  const hasNoWorkspaceAfterError = isGetWorkspaceError && !workspace;
+  const hasWorkspaceClientError =
+    isGetWorkspaceError && isClientError(getWorkspaceError);
+
+  if (hasNoWorkspaceAfterError || hasWorkspaceClientError) {
     return (
       <WorkspaceLoadError
-        isNotFound={isClientError(getWorkspaceError)}
+        isNotFound={hasWorkspaceClientError}
         onRetry={() => void refetch()}
       />
     );
   }
 
-  /*
-  isLoading은 요청 중일 때만 true라, 네트워크가 끊겨 요청이 일시정지되면 데이터 없이 false가 된다.
-  isPending으로 분기해야 그 상태도 로딩으로 보이고, 이 분기를 지나면 workspace가 성공 데이터로 좁혀진다.
-  */
   return (
     <div className="flex h-full w-full flex-col">
       <WorkspaceHeader workspace={workspace} isNameLoading={isPending} />
 
       <div className="min-h-0 flex-1">
-        {isPending ? (
+        {!workspace ? (
           <div>불러오는 중입니다.</div>
         ) : (
           <ReactFlowProvider>
