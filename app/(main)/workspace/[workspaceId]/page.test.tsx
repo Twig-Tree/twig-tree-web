@@ -1,9 +1,17 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { treeQueryKeys } from "@/src/entities/tree/model/queryKeys";
+import { workspaceQueryKeys } from "@/src/entities/workspace/model/queryKeys";
 import { createQueryWrapper } from "@/src/tests/helpers/createQueryWrapper";
+import { RAW_TREE_DATA } from "@/src/tests/mocks/data";
 import { server } from "@/src/tests/mocks/server";
 import WorkspacePage from "./page";
 
@@ -85,6 +93,86 @@ describe("WorkspacePage", () => {
       expect(requestWorkspace).not.toHaveBeenCalled();
     },
   );
+
+  const WORKSPACE_LOAD_ERROR_MESSAGE = "워크스페이스를 불러오지 못했습니다";
+  const failWorkspaceRequest = (status: number) =>
+    server.use(
+      http.get("*/api/workspaces/:workspaceId", () =>
+        HttpResponse.json(null, { status }),
+      ),
+    );
+
+  it("워크스페이스 첫 조회가 실패하면 오류를 안내한다", async () => {
+    failWorkspaceRequest(500);
+
+    await renderPage("1");
+
+    expect(
+      await screen.findByRole(
+        "heading",
+        { name: WORKSPACE_LOAD_ERROR_MESSAGE },
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("워크스페이스 재조회가 403이면 접근할 수 없다고 안내한다", async () => {
+    const { queryClient } = await renderPage("1");
+    await screen.findByText("node 1");
+
+    failWorkspaceRequest(403);
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: workspaceQueryKeys.detail("1"),
+        exact: true,
+      });
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "워크스페이스를 찾을 수 없습니다",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("node 1")).not.toBeInTheDocument();
+  });
+
+  it("워크스페이스 재조회가 503이면 캔버스와 메모 초안을 유지한다", async () => {
+    server.use(
+      http.get("*/api/trees/:treeId/nodes", () =>
+        HttpResponse.json({
+          data: { nodes: [{ ...RAW_TREE_DATA[0], memo: "기존 메모" }] },
+        }),
+      ),
+    );
+
+    const { queryClient } = await renderPage("1");
+    await screen.findByText("node 1");
+    fireEvent.change(screen.getByRole("textbox", { name: "노드 검색" }), {
+      target: { value: "기존 메모" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /메모에서 일치/ }),
+    );
+    const memo = await screen.findByPlaceholderText(
+      "이 노드에 대한 메모를 남겨 보세요.",
+    );
+    fireEvent.change(memo, { target: { value: "저장하지 않은 초안" } });
+
+    failWorkspaceRequest(503);
+    const queryKey = workspaceQueryKeys.detail("1");
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+    expect(
+      screen.queryByText(WORKSPACE_LOAD_ERROR_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(document.querySelector(".react-flow")).toBeInTheDocument();
+    expect(memo).toBeInTheDocument();
+    expect(memo).toHaveValue("저장하지 않은 초안");
+  });
 
   const TREE_LOAD_ERROR_MESSAGE = "트리를 불러오지 못했습니다.";
   const failTreeRequest = () =>
